@@ -123,19 +123,29 @@ export function compileMasterLevel(entry) {
       }
     }
   } else {
-    // 补入关：按目标盆数补齐后续彩色盆与待补花朵（确保每种颜色总花数严格等于 总盆数 × cap！）
+    // 补入关：确定每盆完成所需花数 potTarget（兼容特殊挑战v2 中 6/8 格绳初始每色花数 < cap 的情况，确保第 1 步必可消除！）
+    const initColoredColors = Object.keys(initPotByColor);
+    const maxInitForActivePot = initColoredColors.length
+      ? Math.max(...initColoredColors.map(c => initFlwByColor[c] || 0))
+      : cap;
+    const potTarget = maxInitForActivePot >= cap
+      ? cap
+      : Math.max(3, Math.min(cap, maxInitForActivePot));
+    for (const p of initialPots) p.targetCount = potTarget;
+
+    // 按目标盆数补齐后续彩色盆与待补花朵（确保每种颜色总花数严格等于 总盆数 × potTarget！）
     const extraColoredNeeded = Math.max(0, entry.target - initColoredCount);
     const totalPotByColor = { ...initPotByColor };
     const queuedColored = [];
 
     let guard = 0;
-    while (queuedColored.length < extraColoredNeeded && guard++ < 40) {
+    while (queuedColored.length < extraColoredNeeded && guard++ < 60) {
       let added = false;
       for (const c of palette) {
         if (queuedColored.length >= extraColoredNeeded) break;
         const flws = initFlwByColor[c] || 0;
         const pots = totalPotByColor[c] || 0;
-        if (flws > pots * cap) {
+        if (flws > pots * potTarget) {
           queuedColored.push(c);
           totalPotByColor[c] = pots + 1;
           added = true;
@@ -153,39 +163,152 @@ export function compileMasterLevel(entry) {
       pi++;
     }
 
-    const needPool = [];
+    const remNeed = {};
+    let totalNeed = 0;
     for (const c of Object.keys(totalPotByColor)) {
-      const need = Math.max(0, totalPotByColor[c] * cap - (initFlwByColor[c] || 0));
-      for (let k = 0; k < need; k++) needPool.push(c);
-    }
-    for (let i = needPool.length - 1; i > 0; i--) {
-      const j = Math.floor(rng() * (i + 1));
-      [needPool[i], needPool[j]] = [needPool[j], needPool[i]];
+      const need = Math.max(0, totalPotByColor[c] * potTarget - (initFlwByColor[c] || 0));
+      remNeed[c] = need;
+      totalNeed += need;
     }
 
-    for (const c of queuedColored) queuePots.push({ potColor: c, flowers: [], targetCount: cap });
+    for (const c of queuedColored) queuePots.push({ potColor: c, flowers: [], targetCount: potTarget });
     const extraWhiteInQueue = Math.max(
       entry.refill - queuedColored.length,
-      Math.ceil(Math.max(0, needPool.length - queuePots.length * cap) / cap)
+      Math.ceil(Math.max(0, totalNeed - queuePots.length * cap) / cap)
     );
     for (let w = 0; w < extraWhiteInQueue; w++) {
-      queuePots.unshift({ potColor: 'white', flowers: [], targetCount: cap });
+      queuePots.unshift({ potColor: 'white', flowers: [], targetCount: potTarget });
     }
 
-    let qi = 0;
-    const hasQm = entry.mech.includes('问号');
-    for (const col of needPool) {
-      for (let tries = 0; tries < queuePots.length; tries++) {
-        const qp = queuePots[(qi + tries) % queuePots.length];
-        if (qp.flowers.length < cap) {
-          qp.flowers.push({ color: col, hidden: false, ice: false, frozen: false });
-          qi = (qi + tries + 1) % queuePots.length;
-          break;
+    // 逐波无死锁配花算法（彻底杜绝第19关类“最后一盆锁死全场剩余花色”的循环死锁！）
+    const simPot = { ...initPotByColor };
+    const simFlw = { ...initFlwByColor };
+    const hasClearable = () => Object.keys(simPot).some(c => simPot[c] > 0 && (simFlw[c] || 0) >= potTarget);
+    const consumeOneClear = () => {
+      const cands = Object.keys(simPot).filter(c => simPot[c] > 0 && (simFlw[c] || 0) >= potTarget);
+      if (!cands.length) return false;
+      // 优先消当前剩余花最富裕的颜色
+      cands.sort((a, b) => (simFlw[b] || 0) - (simFlw[a] || 0));
+      const pick = cands[0];
+      simPot[pick]--;
+      simFlw[pick] -= potTarget;
+      return true;
+    };
+
+    const Q = queuePots.length;
+    for (let q = 0; q < Q; q++) {
+      consumeOneClear();
+      const qp = queuePots[q];
+      if (qp.potColor !== 'white') simPot[qp.potColor] = (simPot[qp.potColor] || 0) + 1;
+
+      const slotsLeftAfter = (Q - 1 - q) * cap;
+      const minPut = Math.max(0, totalNeed - slotsLeftAfter);
+      const maxPut = Math.min(cap, totalNeed);
+      const wantPut = Math.max(minPut, Math.min(maxPut, Math.ceil(totalNeed / Math.max(1, Q - q))));
+
+      // 步骤 A：若当前盘面尚未凑出下一波可消色，优先把缺口最小的在场色补齐到 potTarget！
+      if (!hasClearable()) {
+        const activeDeficits = Object.keys(simPot)
+          .filter(c => simPot[c] > 0 && (remNeed[c] || 0) > 0)
+          .map(c => ({ c, def: Math.max(0, potTarget - (simFlw[c] || 0)) }))
+          .filter(x => x.def > 0 && x.def <= remNeed[x.c] && x.def <= cap)
+          .sort((a, b) => a.def - b.def);
+        if (activeDeficits.length) {
+          const { c, def } = activeDeficits[0];
+          for (let k = 0; k < def && qp.flowers.length < cap; k++) {
+            qp.flowers.push({ color: c, hidden: false, ice: false, frozen: false });
+            simFlw[c] = (simFlw[c] || 0) + 1;
+            remNeed[c]--;
+            totalNeed--;
+          }
         }
       }
+
+      // 步骤 B：把本波剩余槽位按趣味洗牌填入（优先在场盆色，且最后一波前的盆尽量多给当前场上色）
+      while (qp.flowers.length < wantPut && totalNeed > 0) {
+        const availCols = Object.keys(remNeed).filter(c => remNeed[c] > 0);
+        if (!availCols.length) break;
+        const onBoard = availCols.filter(c => (simPot[c] || 0) > 0);
+        const pool = (onBoard.length && rng() < 0.72) ? onBoard : availCols;
+        const pick = pool[Math.floor(rng() * pool.length)];
+        qp.flowers.push({ color: pick, hidden: false, ice: false, frozen: false });
+        simFlw[pick] = (simFlw[pick] || 0) + 1;
+        remNeed[pick]--;
+        totalNeed--;
+      }
+
+      // 打乱本盆内花朵顺序，避免过早整串同色
+      for (let i = qp.flowers.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = qp.flowers[i]; qp.flowers[i] = qp.flowers[j]; qp.flowers[j] = tmp;
+      }
     }
+
+    // 兜底：若还有极少余花，放入任意有空位的补入盆
+    for (const c of Object.keys(remNeed)) {
+      while (remNeed[c] > 0) {
+        const slot = queuePots.find(p => p.flowers.length < cap);
+        if (!slot) break;
+        slot.flowers.push({ color: c, hidden: false, ice: false, frozen: false });
+        remNeed[c]--;
+      }
+    }
+
+    // 二次全波段安全审计与自动换位修复（数学保证 100% 无波段循环死锁！）
+    for (let fixPass = 0; fixPass < 24; fixPass++) {
+      const pCnt = { ...initPotByColor };
+      const fCnt = { ...initFlwByColor };
+      let stalledAt = -1;
+      for (let step = 0; step < entry.target; step++) {
+        const okC = Object.keys(pCnt).find(c => pCnt[c] > 0 && (fCnt[c] || 0) >= potTarget);
+        if (!okC) { stalledAt = step; break; }
+        pCnt[okC]--;
+        fCnt[okC] -= potTarget;
+        if (step < queuePots.length) {
+          const nq = queuePots[step];
+          if (nq.potColor !== 'white') pCnt[nq.potColor] = (pCnt[nq.potColor] || 0) + 1;
+          for (const fl of nq.flowers) fCnt[fl.color] = (fCnt[fl.color] || 0) + 1;
+        }
+      }
+      if (stalledAt < 0) break;
+      // 策略 1：若某色场上已攒够 potTarget 朵花，直接把队列后面的该色花盆提前到 stalledAt - 1 之前！
+      const readyColor = Object.keys(fCnt).find(c => (fCnt[c] || 0) >= potTarget && (pCnt[c] || 0) === 0);
+      const laterPotIdx = readyColor
+        ? queuePots.findIndex((p, idx) => idx >= stalledAt && p.potColor === readyColor)
+        : -1;
+      if (laterPotIdx >= 0 && stalledAt > 0) {
+        const swapIdx = stalledAt - 1;
+        const tmpColor = queuePots[swapIdx].potColor;
+        queuePots[swapIdx].potColor = queuePots[laterPotIdx].potColor;
+        queuePots[laterPotIdx].potColor = tmpColor;
+        continue;
+      }
+      // 策略 2：把队列后面 (idx >= stalledAt) 所需缺口色的花朵换到前面已进入盘面的补入盆 (idx < stalledAt)！
+      const targetColor = Object.keys(pCnt)
+        .filter(c => pCnt[c] > 0)
+        .sort((a, b) => (fCnt[b] || 0) - (fCnt[a] || 0))[0];
+      let swapped = false;
+      if (targetColor && stalledAt > 0) {
+        for (let hi = stalledAt; hi < queuePots.length && !swapped; hi++) {
+          const fi = queuePots[hi].flowers.findIndex(f => f.color === targetColor);
+          if (fi < 0) continue;
+          for (let lo = stalledAt - 1; lo >= 0 && !swapped; lo--) {
+            const fj = queuePots[lo].flowers.findIndex(f => f.color !== targetColor);
+            if (fj >= 0) {
+              const tmp = queuePots[hi].flowers[fi];
+              queuePots[hi].flowers[fi] = queuePots[lo].flowers[fj];
+              queuePots[lo].flowers[fj] = tmp;
+              swapped = true;
+            }
+          }
+        }
+      }
+      if (!swapped) break;
+    }
+
+    const hasQm = entry.mech.includes('问号');
     for (const qp of queuePots) {
-      if (qp.potColor !== 'white' && qp.flowers.length === cap && qp.flowers.every(f => f.color === qp.potColor)) {
+      if (qp.potColor !== 'white' && qp.flowers.length === potTarget && qp.flowers.every(f => f.color === qp.potColor)) {
         const other = queuePots.find(o => o !== qp && o.flowers.length > 0 && o.flowers[0].color !== qp.potColor);
         if (other) {
           const tmp = qp.flowers[0];

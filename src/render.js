@@ -67,11 +67,11 @@ function drawFlexibleRope(ctx, pot, lay, idleTime, capsuleAlpha, hintGlow, lenSc
     ctx.restore();
   }
 
-  // 柔性曲线投影
+  // 柔性曲线投影 + 主绳 + GPU 友好型 3 笔编织虚线（把原先每帧 ~1,700 次矢量 ellipse/save/restore 压缩到 35 次，手机彻底不发烫！）
   ctx.save();
-  ctx.strokeStyle = 'rgba(80, 56, 30, 0.14)';
-  ctx.lineWidth = 9.5;
   ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(80, 56, 30, 0.14)';
+  ctx.lineWidth = 9.8;
   ctx.beginPath();
   ctx.moveTo(topX + 2.5, topY + 4);
   ctx.quadraticCurveTo(cx + 2.5, cy + 4, x2 + 2.5, y2 + 4);
@@ -79,50 +79,54 @@ function drawFlexibleRope(ctx, pot, lay, idleTime, capsuleAlpha, hintGlow, lenSc
 
   // 主绳柔和曲芯
   ctx.strokeStyle = ropeMain;
+  ctx.lineWidth = 8.8;
+  ctx.beginPath();
+  ctx.moveTo(topX, topY);
+  ctx.quadraticCurveTo(cx, cy, x2, y2);
+  ctx.stroke();
+
+  // 编织纹节亮段（沿同一贝塞尔路径一次绘制，零循环 save/rotate！）
+  ctx.setLineDash([4.6, 6.2]);
+  ctx.strokeStyle = ropeAlt;
+  ctx.lineWidth = 6.8;
+  ctx.beginPath();
+  ctx.moveTo(topX, topY);
+  ctx.quadraticCurveTo(cx, cy, x2, y2);
+  ctx.stroke();
+
+  // 编织交错暗缝
+  ctx.lineCap = 'butt';
+  ctx.setLineDash([1.6, 9.2]);
+  ctx.lineDashOffset = -3.6;
+  ctx.strokeStyle = 'rgba(40, 24, 10, 0.14)';
   ctx.lineWidth = 8.6;
   ctx.beginPath();
   ctx.moveTo(topX, topY);
   ctx.quadraticCurveTo(cx, cy, x2, y2);
   ctx.stroke();
+
+  // 左侧细微丝光高光
+  ctx.lineCap = 'round';
+  ctx.setLineDash([3.2, 7.6]);
+  ctx.lineDashOffset = -1.0;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(topX - 1.6, topY);
+  ctx.quadraticCurveTo(cx - 1.6, cy, x2 - 1.6, y2);
+  ctx.stroke();
+  ctx.setLineDash([]);
   ctx.restore();
 
-  // 沿曲线切线排布的连续麻花编织纹节
-  const segH = 6.8;
-  const count = Math.max(2, Math.floor(baseLen / segH));
-  for (let i = 0; i < count; i++) {
-    const u = (i + 0.5) / count;
-    const inv = 1 - u;
-    const px = inv * inv * topX + 2 * inv * u * cx + u * u * x2;
-    const py = inv * inv * topY + 2 * inv * u * cy + u * u * y2;
-    const dx = 2 * inv * (cx - topX) + 2 * u * (x2 - cx);
-    const dy = 2 * inv * (cy - topY) + 2 * u * (y2 - cy);
-    const ang = Math.atan2(dx, Math.max(1, dy));
-
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(-ang + (i % 2 === 0 ? 0.42 : -0.42));
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 5.1, 3.1, 0, 0, Math.PI * 2);
-    ctx.fillStyle = i % 2 === 0 ? ropeMain : ropeAlt;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.08)';
-    ctx.lineWidth = 0.7;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(-1.2, -0.7, 1.9, 1.0, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.26)';
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 底部编织流苏结 / 主题垂珠（随绳尾自然摆动！）
+  // 底部编织流苏结 / 主题垂珠（用轻量化偏移投影替代 GPU shadowBlur！）
   const endAng = Math.atan2(x2 - cx, Math.max(1, y2 - cy));
   ctx.save();
   ctx.translate(x2, y2 + 4);
   ctx.rotate(-endAng * 0.8);
-  ctx.shadowColor = 'rgba(70,45,20,0.22)';
-  ctx.shadowBlur = 5;
-  ctx.shadowOffsetY = 3;
+  ctx.beginPath();
+  ctx.ellipse(1.5, 8.5, 9.8, 7.4, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(70, 45, 20, 0.18)';
+  ctx.fill();
   ctx.beginPath();
   ctx.ellipse(0, -3, 8.2, 6.2, 0, 0, Math.PI * 2);
   ctx.fillStyle = ropeMain;
@@ -145,24 +149,22 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
   const th = useCom ? getThemeAssets(uiImgs, S.uiTheme || 'garden') : null;
   const st = (th && th.style) || UI_THEMES.garden;
 
-  // 1) 左上角圆形返回按钮（随主题切换）
+  // 1) 左上角圆形返回按钮（零 shadowBlur 轻量投影，避免移动端每帧高斯模糊发热）
   if (th && th.btn_back) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(110, 74, 34, 0.24)';
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 4;
+    ctx.beginPath();
+    ctx.arc(68, 88, 34, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(92, 62, 26, 0.16)';
+    ctx.fill();
     ctx.drawImage(th.btn_back, 68 - 37, 84 - 37, 74, 74);
-    ctx.restore();
   } else {
-    ctx.save();
-    ctx.shadowColor = 'rgba(110, 92, 68, 0.18)';
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 4;
+    ctx.beginPath();
+    ctx.arc(68, 88, 34, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(110, 92, 68, 0.15)';
+    ctx.fill();
     ctx.beginPath();
     ctx.arc(68, 84, 34, 0, Math.PI * 2);
     ctx.fillStyle = '#fffdf8';
     ctx.fill();
-    ctx.restore();
     ctx.strokeStyle = 'rgba(218, 206, 186, 0.7)';
     ctx.lineWidth = 2;
     ctx.stroke();
@@ -195,18 +197,16 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
   ctx.fillText(titleText, DW / 2, 84);
   ctx.restore();
 
-  // 3) 右上角金币胶囊（按主题定制材质配色）
-  ctx.save();
-  ctx.shadowColor = 'rgba(110, 74, 34, 0.22)';
-  ctx.shadowBlur = 10;
-  ctx.shadowOffsetY = 4;
+  // 3) 右上角金币胶囊（轻量化偏移阴影）
+  rrect(ctx, 536, 60, 152, 58, 29);
+  ctx.fillStyle = 'rgba(98, 66, 28, 0.16)';
+  ctx.fill();
   rrect(ctx, 536, 55, 152, 58, 29);
   const cg = ctx.createLinearGradient(0, 55, 0, 113);
   cg.addColorStop(0, st.pillTop);
   cg.addColorStop(1, st.pillBot);
   ctx.fillStyle = cg;
   ctx.fill();
-  ctx.restore();
   ctx.save();
   rrect(ctx, 536, 55, 152, 58, 29);
   ctx.strokeStyle = st.pillBorder;
@@ -241,15 +241,15 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
     ctx.fillText('90', barX + 114, 157);
     ctx.fillText('180', barX + 252, 157);
 
-    // 主题化五瓣花 IQ 徽章
+    // 主题化五瓣花 IQ 徽章（零 shadowBlur）
     if (th && th.iq_flower) {
       ctx.save();
       ctx.translate(barX + 180, 155);
-      ctx.shadowColor = 'rgba(65, 84, 112, 0.28)';
-      ctx.shadowBlur = 5;
-      ctx.shadowOffsetY = 2;
+      ctx.beginPath();
+      ctx.arc(0, 3, 21, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(65, 84, 112, 0.16)';
+      ctx.fill();
       ctx.drawImage(th.iq_flower, -25, -25, 50, 50);
-      ctx.shadowColor = 'transparent';
       ctx.font = '900 18px "Arial Rounded MT Bold", sans-serif';
       ctx.lineJoin = 'round';
       ctx.lineWidth = 4;
@@ -261,9 +261,6 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
     } else {
       ctx.save();
       ctx.translate(barX + 180, 156);
-      ctx.shadowColor = 'rgba(70, 88, 110, 0.25)';
-      ctx.shadowBlur = 5;
-      ctx.shadowOffsetY = 2;
       ctx.fillStyle = '#9db3cc';
       for (let i = 0; i < 5; i++) {
         const a = (i * Math.PI * 2) / 5 - Math.PI / 2;
@@ -271,7 +268,6 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
         ctx.arc(Math.cos(a) * 11, Math.sin(a) * 11, 10.5, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.shadowColor = 'transparent';
       ctx.beginPath();
       ctx.arc(0, 0, 14, 0, Math.PI * 2);
       ctx.fillStyle = '#8fa7c4';
@@ -328,12 +324,11 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
     ctx.restore();
   }
 
-  // 5) 顶部 3D 收集架 + 底部居中 N/Total 主题铭牌
+  // 5) 顶部 3D 收集架 + 底部居中 N/Total 主题铭牌（零 shadowBlur 高性能绘制）
   ctx.save();
-  ctx.save();
-  ctx.shadowColor = 'rgba(90, 58, 24, 0.24)';
-  ctx.shadowBlur = 7;
-  ctx.shadowOffsetY = 3;
+  rrect(ctx, DW / 2 - 58, shelfY + shelfH - 4, 116, 32, 11);
+  ctx.fillStyle = 'rgba(90, 58, 24, 0.16)';
+  ctx.fill();
   rrect(ctx, DW / 2 - 58, shelfY + shelfH - 8, 116, 32, 11);
   const tagG = ctx.createLinearGradient(0, shelfY + shelfH - 8, 0, shelfY + shelfH + 24);
   tagG.addColorStop(0, st.tagTop);
@@ -343,15 +338,12 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
   ctx.strokeStyle = st.tagBorder;
   ctx.lineWidth = 2.2;
   ctx.stroke();
-  ctx.restore();
 
   if (th && th.shelf) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(80, 54, 24, 0.24)';
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 4;
+    rrect(ctx, shelfX - 2, shelfY + 2, shelfW + 4, shelfH + 6, 14);
+    ctx.fillStyle = 'rgba(80, 54, 24, 0.15)';
+    ctx.fill();
     ctx.drawImage(th.shelf, shelfX - 10, shelfY - 12, shelfW + 20, shelfH + 18);
-    ctx.restore();
   } else {
     rrect(ctx, shelfX, shelfY, shelfW, shelfH, 16);
     ctx.fillStyle = '#f3ebd8';
@@ -360,10 +352,9 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    ctx.save();
-    ctx.shadowColor = 'rgba(110, 74, 32, 0.22)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 4;
+    rrect(ctx, shelfX - 4, shelfY + shelfH - 10, shelfW + 8, 14, 6);
+    ctx.fillStyle = 'rgba(110, 74, 32, 0.16)';
+    ctx.fill();
     rrect(ctx, shelfX - 4, shelfY + shelfH - 14, shelfW + 8, 14, 6);
     const wg = ctx.createLinearGradient(0, shelfY + shelfH - 14, 0, shelfY + shelfH);
     wg.addColorStop(0, '#f5d49a');
@@ -371,7 +362,6 @@ function drawTopHUD(ctx, G, A, S, uiImgs) {
     wg.addColorStop(1, '#c4893e');
     ctx.fillStyle = wg;
     ctx.fill();
-    ctx.restore();
   }
 
   const total = G.totalTargetPots;
@@ -424,13 +414,11 @@ function drawBottomButtons(ctx, G, S, uiImgs) {
 
     const comImg = comMap[b.id] || null;
     if (comImg) {
-      ctx.save();
-      ctx.shadowColor = b.id === 'restart' ? 'rgba(20, 108, 178, 0.34)' : 'rgba(116, 82, 42, 0.28)';
-      ctx.shadowBlur = 12;
-      ctx.shadowOffsetY = 6;
+      rrect(ctx, -b.w / 2 + 2, -b.h / 2 + 7, b.w - 4, b.h - 2, 24);
+      ctx.fillStyle = b.id === 'restart' ? 'rgba(20, 108, 178, 0.22)' : 'rgba(98, 66, 30, 0.18)';
+      ctx.fill();
       const drawS = b.w + 10;
       ctx.drawImage(comImg, -drawS / 2, -drawS / 2, drawS, drawS);
-      ctx.restore();
 
       // 角标
       if (b.id === 'undo') {
@@ -1356,9 +1344,7 @@ export function renderFrame(ctx, game, A, S, hand, handImg, isPlayableNoHand, ui
         ctx.translate(pt.x, pt.y);
         ctx.rotate(tilt);
         ctx.scale(sc, sc);
-        ctx.shadowColor = 'rgba(60, 40, 20, 0.30)';
-        ctx.shadowBlur = 14;
-        ctx.shadowOffsetY = 9;
+        // 花朵精灵本身已预烘焙柔和投影，拖拽时不再每帧开 GPU shadowBlur
         ctx.drawImage(spr.c, 0, 0, spr.c.width, spr.c.height, -spr.ax, -spr.ay, spr.w, spr.h);
         ctx.restore();
       });

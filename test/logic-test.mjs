@@ -154,18 +154,55 @@ testSolve('custom 6-row level', buildRandomLevel({ seed: 77, totalPots: 6, visib
   }
   ok(totalChecked === 1585 && invalidCount === 0,
     `Feishu 关卡总表 all ${totalChecked} levels validated (invalid=${invalidCount}${badSamples.length ? ' | ' + badSamples.join(' ; ') : ''})`);
+
+  // 1b) Verify ZERO circular refill-queue deadlocks across ALL 1,585 Feishu levels!
+  let waveDeadlocks = 0;
+  for (const src of MASTER_SOURCES) {
+    for (const entry of getMasterList(src.id)) {
+      const L = compileMasterLevel(entry);
+      const allPots = [...L.initialPots, ...L.queuePots];
+      const potCnt = {}, flwCnt = {};
+      for (const p of L.initialPots) {
+        if (p.potColor !== 'white') potCnt[p.potColor] = (potCnt[p.potColor] || 0) + 1;
+        for (const f of p.flowers) flwCnt[f.color] = (flwCnt[f.color] || 0) + 1;
+      }
+      let cleared = 0, qi = 0, stuck = false;
+      while (cleared < L.totalTargetPots) {
+        const c = Object.keys(potCnt).find(col => {
+          const t = allPots.find(p => p.potColor === col)?.targetCount || L.maxRope;
+          return potCnt[col] > 0 && (flwCnt[col] || 0) >= t;
+        });
+        if (!c) { stuck = true; break; }
+        const t = allPots.find(p => p.potColor === c)?.targetCount || L.maxRope;
+        potCnt[c]--;
+        flwCnt[c] -= t;
+        cleared++;
+        if (qi < L.queuePots.length) {
+          const nq = L.queuePots[qi++];
+          if (nq.potColor !== 'white') potCnt[nq.potColor] = (potCnt[nq.potColor] || 0) + 1;
+          for (const f of nq.flowers) flwCnt[f.color] = (flwCnt[f.color] || 0) + 1;
+        }
+      }
+      if (stuck) waveDeadlocks++;
+    }
+  }
+  ok(waveDeadlocks === 0, `Feishu 关卡总表 all 1585 levels wave-deadlock-free (deadlocks=${waveDeadlocks})`);
 }
 
-// 2) End-to-end solver verification across ALL 6 Feishu sources (基础 / 补入 / 问号 / 阳光融冰 / 冰封 / 8行挑战)!
+// 2) End-to-end solver verification across ALL 6 Feishu sources (incl. regression for 主线 #19 / #37 / 特殊挑战v2 #19 / #38)!
 testSolve('Feishu 主线 #1 (3行基础)', compileMasterLevel(getMasterEntry('main', 1)));
 testSolve('Feishu 主线 #2 (4行5色)', compileMasterLevel(getMasterEntry('main', 2)));
 testSolve('Feishu 主线 #3 (4行补入)', compileMasterLevel(getMasterEntry('main', 3)));
 testSolve('Feishu 主线 #6 (5行问号+补入)', compileMasterLevel(getMasterEntry('main', 6)));
+testSolve('Feishu 主线 #19 (回归: 原第5盆后循环锁死)', compileMasterLevel(getMasterEntry('main', 19)));
+testSolve('Feishu 主线 #37 (回归: 补入尾盆防锁死)', compileMasterLevel(getMasterEntry('main', 37)));
 testSolve('Feishu 阳光融冰 #1 (冰块+补入)', compileMasterLevel(getMasterEntry('sun_ice', 1)));
 testSolve('Feishu 冰封 #1 (冻结+补入)', compileMasterLevel(getMasterEntry('frozen', 1)));
 testSolve('Feishu 特殊挑战v1 #1 (8行深绳)', compileMasterLevel(getMasterEntry('challenge1', 1)));
 testSolve('Feishu 特殊挑战v2 #1 (6行多盆)', compileMasterLevel(getMasterEntry('challenge2', 1)));
+testSolve('Feishu 特殊挑战v2 #19 (回归: 6行补入5花消)', compileMasterLevel(getMasterEntry('challenge2', 19)));
 testSolve('Feishu 特殊挑战v2 #20 (8行混编)', compileMasterLevel(getMasterEntry('challenge2', 20)));
+testSolve('Feishu 特殊挑战v2 #38 (回归: 7色补入)', compileMasterLevel(getMasterEntry('challenge2', 38)));
 testSolve('Feishu 备用关 #1 (问号+补入)', compileMasterLevel(getMasterEntry('backup', 1)));
 
 // Physics & wind field parameter verification
