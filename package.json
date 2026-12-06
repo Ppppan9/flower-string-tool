@@ -1,0 +1,21 @@
+{
+  "name": "sort-streak-tool",
+  "version": "1.0.0",
+  "description": "串花排序 Sort Streak 核玩工具（单文件离线版）",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/run-test.mjs",
+    "test:logic": "node test/logic-test.mjs",
+    "test:ae": "node test/ae-export.mjs",
+    "test:3d": "node test/export3d-test.mjs",
+    "test:norec": "node test/no-autorec.mjs",
+    "test:cursor": "node test/cursor-test.mjs",
+    "test:h5": "node test/h5-export.mjs"
+  },
+  "license": "ISC",
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.50.0"
+  }
+}

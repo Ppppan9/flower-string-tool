@@ -1,0 +1,183 @@
+// 核心玩法逻辑与求解器全量校验（飞书关卡总表 1585 关全量校验 + 参考关 + 随机关 + 机制关）
+import { buildRef6Level, buildRef7Level, buildQuickLevel, buildRandomLevel, validateLevel } from '../src/level.js';
+import { MASTER_SOURCES, getMasterList, getMasterEntry, compileMasterLevel } from '../src/master_levels.js';
+import { createGame } from '../src/game.js';
+
+let fails = 0;
+const ok = (cond, msg) => {
+  console.log((cond ? 'PASS ' : 'FAIL ') + msg);
+  if (!cond) fails++;
+};
+
+function testSolve(name, levelDef) {
+  const v = validateLevel(levelDef);
+  ok(v.ok, `${name}: validateLevel (${v.errors.join('; ') || 'ok'})`);
+  const g = createGame(levelDef, { flyDurMs: 120, bloomZipMs: 80, bloomPopMs: 80, bloomFlyMs: 100 }, null);
+
+  let steps = 0;
+  let extraUsed = 0;
+  while (!g.G.won && steps < 220) {
+    // Advance animations to idle
+    for (let k = 0; k < 60 && (g.isBusy() || g.G.pots.some(p => p._removeAt)); k++) {
+      g.step(0.04);
+    }
+    if (g.G.won) break;
+    const mv = g.findBestMove();
+    if (!mv) {
+      if (g.G.pots.length < 8) {
+        g.addExtraWhitePot();
+        extraUsed++;
+        continue;
+      }
+      break;
+    }
+    const moved = g.moveCol(mv.from, mv.to, mv.startIdx);
+    if (!moved) break;
+    steps++;
+    for (let k = 0; k < 50; k++) {
+      g.step(0.04);
+      if (!g.isBusy()) break;
+    }
+  }
+  for (let k = 0; k < 60 && !g.G.won; k++) g.step(0.05);
+  ok(g.G.won, `${name}: solved in ${steps} moves (completed ${g.G.completedColors.length}/${g.G.totalTargetPots}, extraPot=${extraUsed})`);
+}
+
+testSolve('ref6 (Video Level 6)', buildRef6Level());
+testSolve('ref7 (Video Level 7)', buildRef7Level());
+testSolve('quick (Level 3)', buildQuickLevel());
+for (let s = 1; s <= 12; s++) {
+  testSolve(`random seed=${s}`, buildRandomLevel({ seed: s, totalPots: 8, visibleCols: 6, numColors: 6, mysteryRate: 0.18 }));
+}
+
+// Spider-Solitaire style sub-stack rule test (exact video 71.30s & 14.00s rules!)
+{
+  const custom = {
+    id: 'substack_test', levelNum: 7, title: 'Test', totalTargetPots: 2, preCompleted: [], initialCoins: 510, streakCount: 6, showStreakIntro: false, maxVisibleCols: 3,
+    initialPots: [
+      { potColor: 'white', flowers: [{ color: 'pink', hidden: false }] },
+      { potColor: 'blue', flowers: [{ color: 'pink', hidden: false }, { color: 'orange', hidden: false }, { color: 'blue', hidden: false }] },
+      { potColor: 'pink', flowers: [] },
+    ],
+    queuePots: [],
+  };
+  const g = createGame(custom, {}, null);
+  // Move [pink, orange, blue] from col 1 slot 0 onto col 0 [pink] -> [pink, pink, orange, blue]
+  const ok1 = g.moveCol(1, 0, 0);
+  ok(ok1 && g.G.pots[0].flowers.map(f => f.color).join(',') === 'pink,pink,orange,blue' && g.G.pots[1].flowers.length === 0,
+    'sub-stack rule (video 71.30s): [pink,orange,blue] moves onto [pink] preserving order');
+  // Move [orange, blue] (mixed tail!) from col 0 slot 2 onto empty col 2
+  const ok2 = g.moveCol(0, 2, 2);
+  ok(ok2 && g.G.pots[2].flowers.map(f => f.color).join(',') === 'orange,blue' && g.G.pots[0].flowers.map(f => f.color).join(',') === 'pink,pink',
+    'sub-stack rule (video 14.00s): mixed tail [orange,blue] moves onto empty pot');
+
+  // Exact partial-same-color drag test: grabbing slot 2 of 4 lavenders moves ONLY slots 2..3 (2 flowers), NOT all 4!
+  const gPartial = createGame(buildRef6Level(), {}, null);
+  gPartial.startDrag(0, 2, 64, 706); // col 0 has 4 lavenders (slots 0,1,2,3); grab slot 2!
+  ok(gPartial.G.drag && gPartial.G.drag.startIdx === 2, 'exact-slot drag: grabbing slot 2 of 4 same-color flowers keeps startIdx=2 (NOT 0!)');
+  gPartial.updateDrag(540, 650); // drag over empty col 4 (red pot)
+  gPartial.endDrag();
+  ok(gPartial.G.pots[0].flowers.length === 2 && gPartial.G.pots[4].flowers.length === 2,
+    'exact-slot drag drop: moved ONLY 2 flowers (slots 2..3), leaving 2 on col 0');
+
+  // Exact user-screenshot regression test: [4 Red, 4 Red, 2 Red] -> dragging ALL 2 Reds (slot 0) onto 4-Red pot auto-splits 1 Red to complete!
+  const deadTest = {
+    id: 'split_442', levelNum: 6, title: 'Split 4-4-2', totalTargetPots: 2, preCompleted: [], initialCoins: 410, streakCount: 5, showStreakIntro: false, maxVisibleCols: 3,
+    initialPots: [
+      { potColor: 'red', flowers: [{ color: 'red', hidden: false }, { color: 'red', hidden: false }, { color: 'red', hidden: false }, { color: 'red', hidden: false }] },
+      { potColor: 'red', flowers: [{ color: 'red', hidden: false }, { color: 'red', hidden: false }, { color: 'red', hidden: false }, { color: 'red', hidden: false }] },
+      { potColor: 'white', flowers: [{ color: 'red', hidden: false }, { color: 'red', hidden: false }] },
+    ],
+    queuePots: [],
+  };
+  const gSplit = createGame(deadTest, {}, null);
+  const layS = gSplit.getLayout();
+  // Even if user grabs slot 0 (BOTH reds!) and drops onto col 0 (only 1 free slot), 1 red auto-fills col 0 and 1 red stays on col 2!
+  gSplit.startDrag(2, 0, layS.colX[2], layS.slotY(0));
+  gSplit.updateDrag(layS.colX[0], layS.slotY(4));
+  ok(gSplit.G.drag.validHover === true, '4-4-2 screenshot case: dragging 2 Reds onto 4-Red pot is VALID (auto-splits 1)');
+  gSplit.endDrag();
+  ok(gSplit.G.pots[0].flowers.length === 5 && gSplit.G.pots[2].flowers.length === 1,
+    '4-4-2 screenshot case: 1 Red fills col 0 (5/5!) and 1 Red smoothly returns to col 2');
+}
+
+// Undo & Hint test
+{
+  const g = createGame(buildRef6Level(), {}, null);
+  const sig0 = g.stateSignature();
+  const h = g.showHint();
+  ok(!!h, `ref6 hint found: ${h ? `${h.from}[${h.startIdx}]->${h.to}` : 'none'}`);
+  g.clickColumn(h.from, h.startIdx);
+  g.clickColumn(h.to);
+  ok(g.stateSignature() !== sig0, 'ref6 move changes stateSignature');
+  ok(g.undo(), 'ref6 undo succeeds');
+  ok(g.G.undoLeft === 2, 'ref6 undo decrements undoLeft to 2');
+}
+
+// Variable row count (maxRope = 4 and maxRope = 6) custom level solver tests
+testSolve('custom 4-row level', buildRandomLevel({ seed: 42, totalPots: 6, visibleCols: 5, numColors: 4, maxRope: 4, whiteCount: 2, mysteryRate: 0.1 }));
+testSolve('custom 6-row level', buildRandomLevel({ seed: 77, totalPots: 6, visibleCols: 6, numColors: 4, maxRope: 6, whiteCount: 2, mysteryRate: 0.1 }));
+
+// Capacity toast test (when dropping mixed stack exceeding target free slots)
+{
+  const capLevel = {
+    id: 'cap_test', levelNum: 1, title: 'Cap', maxRope: 5, totalTargetPots: 1, preCompleted: [], initialCoins: 100, streakCount: 1, showStreakIntro: false, maxVisibleCols: 3,
+    initialPots: [
+      { potColor: 'red', flowers: [{ color: 'red', hidden: false }, { color: 'red', hidden: false }, { color: 'red', hidden: false }, { color: 'blue', hidden: false }] },
+      { potColor: 'white', flowers: [{ color: 'blue', hidden: false }, { color: 'red', hidden: false }] },
+    ],
+    queuePots: [],
+  };
+  const gc = createGame(capLevel, {}, null);
+  gc.clickColumn(1, 0); // select [blue, red] (2 flowers)
+  const r = gc.clickColumn(0); // col 0 only has 1 free slot, top is blue -> capacity exceeded!
+  ok(r.action === 'capacity' && gc.G.capacityToast && gc.G.capacityToast.text === '这根绳放不下这么多花。',
+    'capacity warning toast triggers cleanly when mixed stack exceeds free slots');
+}
+
+// 1) Validate ALL 1,585 levels from Feishu 关卡总表!
+{
+  let totalChecked = 0, invalidCount = 0;
+  const badSamples = [];
+  for (const src of MASTER_SOURCES) {
+    const list = getMasterList(src.id);
+    ok(list.length === src.count, `Feishu source ${src.zh}: count=${list.length} (expected ${src.count})`);
+    for (const entry of list) {
+      const L = compileMasterLevel(entry);
+      const v = validateLevel(L);
+      totalChecked++;
+      if (!v.ok) {
+        invalidCount++;
+        if (badSamples.length < 5) badSamples.push(`seq=${entry.seq}(${src.zh}#${entry.localIndex}): ${v.errors.join(', ')}`);
+      }
+    }
+  }
+  ok(totalChecked === 1585 && invalidCount === 0,
+    `Feishu 关卡总表 all ${totalChecked} levels validated (invalid=${invalidCount}${badSamples.length ? ' | ' + badSamples.join(' ; ') : ''})`);
+}
+
+// 2) End-to-end solver verification across ALL 6 Feishu sources (基础 / 补入 / 问号 / 阳光融冰 / 冰封 / 8行挑战)!
+testSolve('Feishu 主线 #1 (3行基础)', compileMasterLevel(getMasterEntry('main', 1)));
+testSolve('Feishu 主线 #2 (4行5色)', compileMasterLevel(getMasterEntry('main', 2)));
+testSolve('Feishu 主线 #3 (4行补入)', compileMasterLevel(getMasterEntry('main', 3)));
+testSolve('Feishu 主线 #6 (5行问号+补入)', compileMasterLevel(getMasterEntry('main', 6)));
+testSolve('Feishu 阳光融冰 #1 (冰块+补入)', compileMasterLevel(getMasterEntry('sun_ice', 1)));
+testSolve('Feishu 冰封 #1 (冻结+补入)', compileMasterLevel(getMasterEntry('frozen', 1)));
+testSolve('Feishu 特殊挑战v1 #1 (8行深绳)', compileMasterLevel(getMasterEntry('challenge1', 1)));
+testSolve('Feishu 特殊挑战v2 #1 (6行多盆)', compileMasterLevel(getMasterEntry('challenge2', 1)));
+testSolve('Feishu 特殊挑战v2 #20 (8行混编)', compileMasterLevel(getMasterEntry('challenge2', 20)));
+testSolve('Feishu 备用关 #1 (问号+补入)', compileMasterLevel(getMasterEntry('backup', 1)));
+
+// Physics & wind field parameter verification
+{
+  const S = { windEnabled: true, windStrength: 24, windSpeed: 2.2, windGust: 1.0, windDir: 1, introSwing: 0, rackCloseMs: 600 };
+  const gw = createGame(buildRef6Level(), S, null);
+  for (let i = 0; i < 40; i++) gw.step(0.03);
+  ok(gw.G.pots[0].bendX > 8 && gw.G.pots[0].tipX > 16, `wind field (+1 right, 24px) bends rope cleanly (bendX=${gw.G.pots[0].bendX.toFixed(1)}, tipX=${gw.G.pots[0].tipX.toFixed(1)})`);
+  S.windEnabled = false;
+  for (let i = 0; i < 90; i++) gw.step(0.03);
+  ok(Math.abs(gw.G.pots[0].bendX) < 0.25 && Math.abs(gw.G.pots[0].tipX) < 0.35, `windEnabled=false settles rope dead still (bendX=${gw.G.pots[0].bendX.toFixed(2)})`);
+}
+
+console.log(fails ? `LOGIC FAIL (${fails})` : 'LOGIC ALL PASS');
+process.exit(fails ? 1 : 0);
