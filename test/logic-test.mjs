@@ -195,6 +195,7 @@ testSolve('Feishu 主线 #2 (4行5色)', compileMasterLevel(getMasterEntry('main
 testSolve('Feishu 主线 #3 (4行补入)', compileMasterLevel(getMasterEntry('main', 3)));
 testSolve('Feishu 主线 #6 (5行问号+补入)', compileMasterLevel(getMasterEntry('main', 6)));
 testSolve('Feishu 主线 #19 (回归: 原第5盆后循环锁死)', compileMasterLevel(getMasterEntry('main', 19)));
+testSolve('Feishu 主线 #23 (回归: 12盆通关结算)', compileMasterLevel(getMasterEntry('main', 23)));
 testSolve('Feishu 主线 #37 (回归: 补入尾盆防锁死)', compileMasterLevel(getMasterEntry('main', 37)));
 testSolve('Feishu 阳光融冰 #1 (冰块+补入)', compileMasterLevel(getMasterEntry('sun_ice', 1)));
 testSolve('Feishu 冰封 #1 (冻结+补入)', compileMasterLevel(getMasterEntry('frozen', 1)));
@@ -204,6 +205,76 @@ testSolve('Feishu 特殊挑战v2 #19 (回归: 6行补入5花消)', compileMaster
 testSolve('Feishu 特殊挑战v2 #20 (8行混编)', compileMasterLevel(getMasterEntry('challenge2', 20)));
 testSolve('Feishu 特殊挑战v2 #38 (回归: 7色补入)', compileMasterLevel(getMasterEntry('challenge2', 38)));
 testSolve('Feishu 备用关 #1 (问号+补入)', compileMasterLevel(getMasterEntry('backup', 1)));
+
+// Regression: mid-bloom sprout/fly move + Undo MUST preserve total pot conservation & trigger win (fixes 11/12 stuck bug!)
+{
+  const mkMiniLevel = () => ({
+    title: 'UndoBloomRegression',
+    maxRope: 4,
+    totalTargetPots: 3,
+    preCompleted: [],
+    initialPots: [
+      { potColor: 'white', targetCount: 4, flowers: [] },
+      { potColor: 'red', targetCount: 4, flowers: [{ color: 'red' }, { color: 'red' }, { color: 'red' }] },
+      { potColor: 'blue', targetCount: 4, flowers: [{ color: 'blue' }, { color: 'blue' }, { color: 'blue' }, { color: 'red' }] },
+    ],
+    queuePots: [
+      { potColor: 'yellow', targetCount: 4, flowers: [{ color: 'yellow' }, { color: 'yellow' }, { color: 'yellow' }, { color: 'yellow' }, ] },
+    ],
+  });
+  // Ensure 4 blue flowers total: put 4th blue on white pot
+  const lvSprout = mkMiniLevel();
+  lvSprout.initialPots[0].flowers.push({ color: 'blue' });
+  const g1 = createGame(lvSprout, { flyDurMs: 120, bloomZipMs: 200, bloomPopMs: 420, bloomFlyMs: 580 }, null);
+  const countTotal = g =>
+    g.G.pots.filter(p => p.potColor !== 'white').length +
+    g.G.queue.filter(p => p.potColor !== 'white').length +
+    g.G.completedColors.length +
+    g.G.bloomingPots.filter(bp => bp.removedFromRack).length;
+
+  // Move 1: complete red pot (move bottom red from col 2 -> col 1)
+  ok(g1.moveCol(2, 1, 3), 'sprout-undo test: move 1 completes red pot');
+  // Step until red pot enters 'sprout' (removedFromRack === true, NOT yet in completedColors!)
+  let enteredSprout = false;
+  for (let i = 0; i < 80; i++) {
+    g1.step(0.03);
+    if (g1.G.bloomingPots.some(bp => bp.potColor === 'red' && bp.removedFromRack && bp.phase === 'sprout')) {
+      enteredSprout = true;
+      break;
+    }
+  }
+  ok(enteredSprout, 'sprout-undo test: red pot entered sprout with removedFromRack=true');
+  // Move 2 DURING sprout window (snapshots state while red pot is mid-flight!)
+  ok(g1.moveCol(0, 1, 0), 'sprout-undo test: move 2 during sprout (blue -> blue pot)');
+  ok(g1.undo(), 'sprout-undo test: undo after mid-sprout move succeeds');
+  ok(countTotal(g1) === 3, `sprout-undo test: pot conservation exact after undo (total=${countTotal(g1)}, completed=${g1.G.completedColors.length})`);
+  // Finish remaining blue pot & verify win settles!
+  ok(g1.moveCol(0, 1, 0), 'sprout-undo test: redo blue move');
+  for (let i = 0; i < 160; i++) g1.step(0.05);
+  ok(g1.G.won && g1.G.completedColors.length === 3, `sprout-undo test: win triggers cleanly (won=${g1.G.won}, completed=${g1.G.completedColors.length}/3)`);
+
+  // Case B: move DURING pulse (removedFromRack === false) + Undo must re-bloom restored solved pot
+  const lvPulse = mkMiniLevel();
+  lvPulse.initialPots[0].flowers.push({ color: 'blue' });
+  const g2 = createGame(lvPulse, { flyDurMs: 120, bloomZipMs: 250, bloomPopMs: 300, bloomFlyMs: 300 }, null);
+  ok(g2.moveCol(2, 1, 3), 'pulse-undo test: complete red pot');
+  let enteredPulse = false;
+  for (let i = 0; i < 40; i++) {
+    g2.step(0.02);
+    if (g2.G.bloomingPots.some(bp => bp.potColor === 'red' && !bp.removedFromRack && bp.phase === 'pulse')) {
+      enteredPulse = true;
+      break;
+    }
+  }
+  ok(enteredPulse, 'pulse-undo test: red pot entered pulse with removedFromRack=false');
+  ok(g2.moveCol(0, 2, 0), 'pulse-undo test: move during pulse (blue -> blue pot)');
+  ok(g2.undo(), 'pulse-undo test: undo restores solved red pot and re-triggers bloom');
+  ok(g2.G.bloomingPots.length >= 1, `pulse-undo test: restored solved pot immediately re-blooms (blooming=${g2.G.bloomingPots.length})`);
+  for (let i = 0; i < 80; i++) g2.step(0.05);
+  ok(g2.moveCol(0, 1, 0), 'pulse-undo test: finish blue pot');
+  for (let i = 0; i < 160; i++) g2.step(0.05);
+  ok(g2.G.won && g2.G.completedColors.length === 3, `pulse-undo test: win triggers cleanly (won=${g2.G.won}, completed=${g2.G.completedColors.length}/3)`);
+}
 
 // Physics & wind field parameter verification
 {

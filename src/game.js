@@ -764,9 +764,17 @@ export function createGame(levelDef, S, sfx) {
         }
       }
     }
+    return melted;
   }
 
   function saveUndoSnapshot() {
+    // 关键守恒：若某花盆正处于 sprout/fly 阶段（已从架上移除并弹出队首，但尚未落入顶部架计数），
+    // 必须将其计入快照的 completedColors，否则玩家在盛开飞升的 ~1 秒窗口内走下一步后再点撤回，
+    // 该盆会同时从架上、队列、盛开列表与完成架中彻底消失，导致少计 1 盆（如 11/12）而无法通关结算！
+    const snapCompleted = G.completedColors.slice();
+    for (const bp of G.bloomingPots) {
+      if (bp.removedFromRack) snapCompleted.push(bp.potColor);
+    }
     G.history.push({
       pots: G.pots.map(p => ({
         potColor: p.potColor,
@@ -778,7 +786,7 @@ export function createGame(levelDef, S, sfx) {
         targetCount: p.targetCount,
         flowers: p.flowers.map(f => ({ color: f.color, hidden: f.hidden, ice: f.ice, frozen: f.frozen })),
       })),
-      completedColors: G.completedColors.slice(),
+      completedColors: snapCompleted,
       movesCount: G.movesCount,
       coins: G.coins,
     });
@@ -853,7 +861,7 @@ export function createGame(levelDef, S, sfx) {
       });
 
       if (sfx) sfx.play('bloom', S, { combo: G.comboCount });
-      meltBoardIceOnClear();
+      if (meltBoardIceOnClear() > 0) idx = -1;
     }
   }
 
@@ -863,6 +871,10 @@ export function createGame(levelDef, S, sfx) {
     G.pots.splice(idx, 1);
     if (G.selectedCol === idx) { G.selectedCol = -1; G.selectedStartIdx = -1; }
     else if (G.selectedCol > idx) G.selectedCol--;
+    if (G.drag) {
+      if (G.drag.fromCol === idx) G.drag = null;
+      else if (G.drag.fromCol > idx) G.drag.fromCol--;
+    }
 
     if (G.queue.length > 0) {
       const nextDef = G.queue.shift();
@@ -990,6 +1002,7 @@ export function createGame(levelDef, S, sfx) {
       const botIdx = pot.flowers.length - 1;
       if (pot.flowers[botIdx].ice || pot.flowers[botIdx].frozen) {
         thawFlower(pot, botIdx, pot.flowers[botIdx].ice);
+        checkAndTriggerClears();
         return { action: 'thaw', col: colIdx };
       }
       const startIdx = pickExactSlot(pot);
@@ -1199,6 +1212,9 @@ export function createGame(levelDef, S, sfx) {
     G.flyingFlowers = [];
     G.returningFlowers = [];
     G.bloomingPots = [];
+    G.praises = [];
+    G.butterflies = [];
+    G.sunbeams = [];
     G.selectedCol = -1;
     G.selectedStartIdx = -1;
     G.drag = null;
@@ -1211,8 +1227,11 @@ export function createGame(levelDef, S, sfx) {
     G.coins = snap.coins;
     G.displayCoins = snap.coins;
     G.iqTarget = G.completedColors.length / Math.max(1, G.totalTargetPots);
+    G.iqProgress = G.iqTarget;
     G.btnPress.undo = 0.001;
     if (sfx) sfx.play('select', S);
+    // 若快照拍在某个花盆 pulse/converge 阶段（满盆仍在架上），恢复后立刻重新触发盛开，避免满盆卡死
+    checkAndTriggerClears();
     return true;
   }
 
@@ -1591,6 +1610,23 @@ export function createGame(levelDef, S, sfx) {
 
     if (G.victoryAnim.active) {
       G.victoryAnim.t += dt;
+    }
+
+    // 兜底通关检测：所有飞行与盛开动效结束后，若已达标或场上与队列再无任何彩色盆/花朵，必定触发通关结算
+    if (!G.won && !G.lost && G.flyingFlowers.length === 0 && G.returningFlowers.length === 0 && G.bloomingPots.length === 0) {
+      if (G.pots.some(p => isPotSolved(p, G.maxRope))) {
+        checkAndTriggerClears();
+      } else if (G.completedColors.length >= G.totalTargetPots && G.totalTargetPots > 0) {
+        triggerWin();
+      } else if (
+        G.totalTargetPots > 0 &&
+        G.queue.every(p => p.potColor === 'white' && p.flowers.length === 0) &&
+        G.pots.every(p => p.potColor === 'white' && p.flowers.length === 0)
+      ) {
+        G.iqTarget = 1;
+        G.iqProgress = 1;
+        triggerWin();
+      }
     }
   }
 
