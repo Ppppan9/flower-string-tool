@@ -4,7 +4,7 @@
 export const COLOR_ID_TO_KEY = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'lavender', 'sky'];
 
 export const MASTER_SOURCES = [
-  { id: 'main',       code: 0, zh: '主线',       count: 587 },
+  { id: 'main',       code: 0, zh: '主线',       count: 391 },
   { id: 'sun_ice',    code: 1, zh: '阳光融冰',   count: 426 },
   { id: 'frozen',     code: 2, zh: '冰封',       count: 121 },
   { id: 'challenge1', code: 3, zh: '特殊挑战v1', count: 200 },
@@ -21,6 +21,10 @@ function ensureParsed() {
   if (_parsedAll) return;
   _parsedAll = [];
   _parsedBySource = { main: [], sun_ice: [], frozen: [], challenge1: [], challenge2: [], backup: [] };
+  const seenLayoutBySource = {
+    main: new Set(), sun_ice: new Set(), frozen: new Set(),
+    challenge1: new Set(), challenge2: new Set(), backup: new Set(),
+  };
   const codeToSrc = ['main', 'sun_ice', 'frozen', 'challenge1', 'challenge2', 'backup'];
   const codeToZh  = ['主线', '阳光融冰', '冰封', '特殊挑战v1', '特殊挑战v2', '备用关'];
   const rows = MASTER_RAW.split('\n');
@@ -29,6 +33,15 @@ function ensureParsed() {
     const p = l.split('\t');
     const sc = +p[1];
     const src = codeToSrc[sc] || 'main';
+    const layout = p[10] || '';
+    const cap = +p[5] || 5;
+    const target = +p[6] || 6;
+    const mech = p[9] || '基础';
+    // 飞书主线原始表包含 196 条完全相同的重复棋盘行（如原 #14/#15、#16~18、#22~25 等），
+    // 解析时按同章节唯一棋盘自动去重，彻底杜绝「通关下一关仍是同一关」！
+    const dedupKey = `${layout}|${cap}|${target}|${mech}`;
+    if (seenLayoutBySource[src].has(dedupKey)) continue;
+    seenLayoutBySource[src].add(dedupKey);
     const row = {
       seq: +p[0],
       source: src,
@@ -36,12 +49,12 @@ function ensureParsed() {
       subIdx: p[2] ? +p[2] : 0,
       diff: p[3] || '',
       diffType: p[4] === 'H' ? 'Hard' : (p[4] === 'N' ? 'Normal' : ''),
-      cap: +p[5] || 5,
-      target: +p[6] || 6,
+      cap,
+      target,
       colors: p[7] ? p[7].split(',').map(x => COLOR_ID_TO_KEY[+x] || 'red') : [],
       refill: +p[8] || 0,
-      mech: p[9] || '基础',
-      layout: p[10] || '',
+      mech,
+      layout,
       localIndex: _parsedBySource[src].length + 1,
     };
     _parsedAll.push(row);

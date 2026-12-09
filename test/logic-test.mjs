@@ -135,14 +135,17 @@ testSolve('custom 6-row level', buildRandomLevel({ seed: 77, totalPots: 6, visib
     'capacity warning toast triggers cleanly when mixed stack exceeds free slots');
 }
 
-// 1) Validate ALL 1,585 levels from Feishu 关卡总表!
+// 1) Validate ALL 1,389 deduplicated levels from Feishu 关卡总表 (zero duplicate layouts)!
 {
-  let totalChecked = 0, invalidCount = 0;
+  let totalChecked = 0, invalidCount = 0, dupLayoutCount = 0;
   const badSamples = [];
   for (const src of MASTER_SOURCES) {
     const list = getMasterList(src.id);
     ok(list.length === src.count, `Feishu source ${src.zh}: count=${list.length} (expected ${src.count})`);
+    const seen = new Set();
     for (const entry of list) {
+      if (seen.has(entry.layout)) dupLayoutCount++;
+      seen.add(entry.layout);
       const L = compileMasterLevel(entry);
       const v = validateLevel(L);
       totalChecked++;
@@ -152,10 +155,11 @@ testSolve('custom 6-row level', buildRandomLevel({ seed: 77, totalPots: 6, visib
       }
     }
   }
-  ok(totalChecked === 1585 && invalidCount === 0,
+  ok(dupLayoutCount === 0, `Feishu 关卡总表 all ${totalChecked} levels have unique layouts (dups=${dupLayoutCount})`);
+  ok(totalChecked === 1389 && invalidCount === 0,
     `Feishu 关卡总表 all ${totalChecked} levels validated (invalid=${invalidCount}${badSamples.length ? ' | ' + badSamples.join(' ; ') : ''})`);
 
-  // 1b) Verify ZERO circular refill-queue deadlocks across ALL 1,585 Feishu levels!
+  // 1b) Verify ZERO circular refill-queue deadlocks across ALL 1,389 Feishu levels!
   let waveDeadlocks = 0;
   for (const src of MASTER_SOURCES) {
     for (const entry of getMasterList(src.id)) {
@@ -186,7 +190,7 @@ testSolve('custom 6-row level', buildRandomLevel({ seed: 77, totalPots: 6, visib
       if (stuck) waveDeadlocks++;
     }
   }
-  ok(waveDeadlocks === 0, `Feishu 关卡总表 all 1585 levels wave-deadlock-free (deadlocks=${waveDeadlocks})`);
+  ok(waveDeadlocks === 0, `Feishu 关卡总表 all ${totalChecked} levels wave-deadlock-free (deadlocks=${waveDeadlocks})`);
 }
 
 // 2) End-to-end solver verification across ALL 6 Feishu sources (incl. regression for 主线 #19 / #37 / 特殊挑战v2 #19 / #38)!
